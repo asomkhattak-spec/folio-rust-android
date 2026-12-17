@@ -1,23 +1,36 @@
-# Folio Rust (Pure Rust Android GUI)
+# Folio Rust 0.2 — Local Notes + AI Agent + Web Search
 
-A clean pure-Rust Android GUI rebuild of Folio using `eframe`/`egui` + `glow` on Android `NativeActivity` (no Java, no Kotlin, no AndroidX, no XML layouts). Entire UI is immediate-mode Rust rendered with OpenGL ES; `libmain.so` is the whole app.
+Pure-Rust Android GUI rebuild of Folio using `eframe`/`egui` + `glow` (OpenGL ES) on Android `NativeActivity`. No Java, Kotlin, AndroidX or XML layouts. **No sign-in / no cloud account — everything is a local account on device.**
 
-## Current Rust MVP
-- Notes list with glass cards, borders, tint dots, pinned border, search
-- Editor: title/body, auto-save JSON atomically to app internal storage, word/char count, pin, trash, Note/Code/List kind toggle, 7 tint dots
-- Templates bottom sheet (Blank, Checklist, Code snippet, Bug report, Meeting notes, Daily log)
-- Recycle Bin with restore / delete forever
-- 12 glass themes (Amber, Aurora, Ocean, Emerald, Rose, Sunset, Cyber, Terminal, Nord, Tokyo, Sakura, Mono)
-- Ambient animated glowing background, gradient accent buttons, glass borders
+## UI
+Designed after the reference Keep-style screenshots:
+- Light `#F0F3F8` canvas, white rounded search pill, local avatar "L"
+- 2-column pastel note cards (White, Yellow, Pink, Green, Blue, Purple, Orange) with pin markers
+- Empty state: “Notes you add appear here / Tap a draft to get started”
+- Bottom **Take a note…** bar with quick actions
+- Editor with Title / Note fields, color dots, pin, trash, Text / List / Code modes, character + word footer
+- Bottom-sheet quick create menu (Text, List, Code, AI Agent, Web Search, Daily log, Bug report, Meeting notes)
 
-Not yet ported from the Java app: Agent/API key vault, WebView browser, OTA updater, archive/duplicate/undo history, site previews. This is a separate pure-Rust GUI codebase.
+## Local features
+- Notes CRUD + autosave to app-private `folio_notes.json`
+- Pin, color coding, Recycle Bin (restore / delete forever)
+- Local account settings stored in `folio_settings.json` (name, provider, local API key) — no auth
+- Works offline; notes stored locally only
+
+## AI Agent
+- OpenAI-compatible chat completions (OpenAI, Groq, OpenRouter, Custom base URL)
+- Save provider API key / base URL / model from **Local account → AI settings**
+- Chat UI with user/assistant bubbles, “Include current note as context” toggle, clear chat
+- Runs requests on a background thread
+
+## Web Search
+- DuckDuckGo Lite search from inside the app
+- Results with title, snippet and URL
+- **Save to note** creates a note directly from any result
 
 ## Build
-Requires Rust (stable + `aarch64-linux-android` target), Android NDK 26.3.11579264, SDK build-tools 34, platform android-34:
 ```sh
-./bin/build
+./bin/build    # needs Rust + aarch64-linux-android + Android NDK 26.3.11579264 + build-tools 34
 ```
-Output: `dist/folio-rust-0.1.0.apk` (~1.7 MB, arm64-v8a, `dev.folio.notes.rs`, minSdk 24).
-
-## Why ~1.7 MB (vs ~177 KB Java)?
-It bundles the Rust/egui/glow runtime + default fonts in a single 3.2 MB native `.so` (compressed in APK), with zero JVM bytecode and zero AndroidX. 
+Output: `dist/folio-rust-0.2.0.apk` (~2.3 MB, arm64-v8a, `dev.folio.notes.rs`, minSdk 24).
+It bundles the Rust/egui/glow runtime, default fonts, and rustls TLS (~2.3 MB compressed) — still tiny compared to typical Play Store apps.
