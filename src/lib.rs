@@ -282,6 +282,47 @@ impl FolioApp {
 
 fn agent_request(s: &Settings, system: &str, history: &[(bool, String)]) -> Result<String, String> {
     let base = s.base_url.trim_end_matches('/');
+    if s.provider == "Anthropic" {
+        let msgs: Vec<serde_json::Value> = history.iter().map(|(u, t)| serde_json::json!({"role": if *u { "user" } else { "assistant" }, "content": t})).collect();
+        let body = serde_json::json!({"model": s.model, "max_tokens": 900, "system": system, "messages": msgs});
+        let resp = ureq::post(&format!("{}/messages", base))
+            .set("x-api-key", s.api_key.trim()).set("anthropic-version", "2023-06-01").set("Content-Type", "application/json").send_json(body);
+        return match resp {
+            Ok(r) => {
+                let v: serde_json::Value = r.into_json().map_err(|e| e.to_string())?;
+                let mut out = String::new();
+                if let Some(arr) = v.pointer("/content").and_then(|x| x.as_array()) {
+                    for b in arr { if b.get("type").and_then(|x| x.as_str()) == Some("text") { if let Some(t) = b.get("text").and_then(|x| x.as_str()) { out.push_str(t); } } }
+                }
+                if out.trim().is_empty() { Err(format!("Anthropic returned an empty response: {}", v)) } else { Ok(out) }
+            }
+            Err(ureq::Error::Status(code, r)) => { let b = r.into_string().unwrap_or_default(); Err(format!("HTTP {}: {}", code, b.chars().take(180).collect::<String>())) }
+            Err(e) => Err(e.to_string()),
+        };
+    }
+    if s.provider == "Gemini" {
+        let mut contents = Vec::new();
+        for (u, t) in history { contents.push(serde_json::json!({"role": if *u { "user" } else { "model" }, "parts": [{"text": t}]})); }
+        let body = serde_json::json!({
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": contents,
+            "generationConfig": {"temperature": 0.4, "maxOutputTokens": 900}
+        });
+        let url = format!("{}/models/{}:generateContent?key={}", base, s.model, s.api_key.trim());
+        let resp = ureq::post(&url).set("Content-Type", "application/json").send_json(body);
+        return match resp {
+            Ok(r) => {
+                let v: serde_json::Value = r.into_json().map_err(|e| e.to_string())?;
+                let mut out = String::new();
+                if let Some(parts) = v.pointer("/candidates/0/content/parts").and_then(|x| x.as_array()) {
+                    for p in parts { if let Some(t) = p.get("text").and_then(|x| x.as_str()) { out.push_str(t); } }
+                }
+                if out.trim().is_empty() { Err(format!("Gemini returned an empty response: {}", v)) } else { Ok(out) }
+            }
+            Err(ureq::Error::Status(code, r)) => { let b = r.into_string().unwrap_or_default(); Err(format!("HTTP {}: {}", code, b.chars().take(180).collect::<String>())) }
+            Err(e) => Err(e.to_string()),
+        };
+    }
     let url = if base.ends_with("/chat/completions") { base.to_string() } else { format!("{}/chat/completions", base) };
     let mut messages = vec![serde_json::json!({"role": "system", "content": system})];
     for (is_user, text) in history {
@@ -416,6 +457,9 @@ impl FolioApp {
                         let resp = ui.add(TextEdit::singleline(&mut self.query).hint_text("Search Folio")
                             .frame(false).desired_width(avail).font(FontId::proportional(16.0)));
                         let _ = resp;
+                        if !self.query.is_empty() {
+                            if icon_button(ui, "close", false).on_hover_text("Clear search").clicked() { self.query.clear(); }
+                        }
                     });
                 });
             let (arect, aresp) = ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::click());
@@ -424,7 +468,16 @@ impl FolioApp {
             ui.painter().text(arect.center(), egui::Align2::CENTER_CENTER, initial.to_string(), FontId::proportional(16.0), Color32::from_rgb(24, 90, 188));
             if aresp.clicked() { self.view = View::Account; }
         });
-        ui.add_space(8.0);
+        if !self.query.trim().is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                let n = self.visible().len();
+                ui.label(RichText::new(format!("{} match{} for \"{}\"", n, if n == 1 { "" } else { "es" }, self.query.trim())).size(12.0).color(MUTED));
+            });
+            ui.add_space(4.0);
+        } else {
+            ui.add_space(8.0);
+        }
         let notes = self.visible();
         if notes.is_empty() {
             ui.add_space(90.0);
@@ -599,11 +652,12 @@ impl FolioApp {
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let swatches = [(32u8,33u8,36u8), (26,115,232), (217,48,37), (24,128,56), (249,171,0), (132,48,206)];
+                    let swatches = [(32u8,33u8,36u8), (26,115,232), (217,48,37), (24,128,56), (249,171,0), (132,48,206), (255,255,255)];
                     for (r, g, b) in swatches {
                         let selected = self.brush == [r, g, b];
                         let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 24.0), egui::Sense::click());
                         ui.painter().circle_filled(rect.center(), 9.0, Color32::from_rgb(r, g, b));
+                        if (r, g, b) == (255, 255, 255) { ui.painter().circle_stroke(rect.center(), 9.0, Stroke::new(1.2_f32, BORDER)); }
                         if selected { ui.painter().circle_stroke(rect.center(), 11.5, Stroke::new(2.0_f32, BLUE)); }
                         if resp.clicked() { self.brush = [r, g, b]; }
                     }
@@ -647,6 +701,9 @@ impl FolioApp {
                         if !t.is_empty() { items.push((false, t)); self.checklist_new.clear(); changed = true; }
                     }
                 });
+                if items.iter().any(|(done, _)| *done) {
+                    if ui.button("Clear completed").clicked() { items.retain(|(done, _)| !*done); changed = true; }
+                }
                 if changed { self.body = serialize_checklist_items(&items); self.sync(); }
             } else {
                 let font = if kind == "code" { FontId::monospace(15.0) } else { FontId::proportional(17.5) };
@@ -688,18 +745,33 @@ impl FolioApp {
     fn trash_ui(&mut self, ui: &mut egui::Ui) {
         self.top_bar(ui, "Recycle Bin", true);
         let trashed: Vec<Note> = self.notes.iter().filter(|n| n.trashed_at > 0).cloned().collect();
+        if trashed.is_empty() {
+            ui.add_space(50.0);
+            ui.vertical_centered(|ui| {
+                paint_icon(ui.painter(), egui::Rect::from_center_size(ui.cursor().min + Vec2::new(180.0, 28.0), Vec2::splat(64.0)), "trash", Color32::from_rgb(190, 193, 198));
+                ui.add_space(56.0);
+                ui.label(RichText::new("Recycle Bin is empty").size(20.0).color(TEXT));
+                ui.label(RichText::new("Deleted notes stay here for 30 days.").size(14.0).color(MUTED));
+            });
+            return;
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
-            if trashed.is_empty() { ui.add_space(40.0); ui.vertical_centered(|ui| { ui.label("Recycle Bin is empty"); }); }
             for n in trashed {
                 egui::Frame::NONE.fill(CARD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(14)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(if n.title.trim().is_empty() { "Untitled" } else { &n.title }).size(16.0).strong());
+                    let preview: String = n.body.split_whitespace().take(22).collect::<Vec<_>>().join(" ");
+                    if !preview.is_empty() { ui.label(RichText::new(preview).size(13.0).color(MUTED)); }
+                    ui.label(RichText::new(format!("{} · deleted {}", n.kind.to_uppercase(), short_date(n.trashed_at))).size(11.0).color(Color32::from_rgb(128, 134, 139)));
+                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Restore").clicked() {
-                            if let Some(x) = self.notes.iter_mut().find(|x| x.id == n.id) { x.trashed_at = 0; }
+                        if ui.add(egui::Button::new(RichText::new("Restore").color(BLUE))).clicked() {
+                            if let Some(x) = self.notes.iter_mut().find(|x| x.id == n.id) { x.trashed_at = 0; x.updated_at = now_ms(); }
                             self.save();
                         }
-                        if ui.button("Delete forever").clicked() { self.notes.retain(|x| x.id != n.id); self.save(); }
+                        if ui.add(egui::Button::new(RichText::new("Delete forever").color(Color32::from_rgb(180, 40, 40)))).clicked() {
+                            self.notes.retain(|x| x.id != n.id); self.save();
+                        }
                     });
                 });
                 ui.add_space(10.0);
@@ -724,13 +796,15 @@ impl FolioApp {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label("Provider");
-                    for name in ["OpenAI", "Groq", "OpenRouter", "Custom"] {
+                    for name in ["OpenAI", "Groq", "OpenRouter", "Anthropic", "Gemini", "Custom"] {
                         if ui.selectable_label(self.settings.provider == name, name).clicked() {
                             self.settings.provider = name.into();
                             match name {
                                 "OpenAI" => { self.settings.base_url = def_base(); self.settings.model = def_model(); }
                                 "Groq" => { self.settings.base_url = "https://api.groq.com/openai/v1".into(); self.settings.model = "llama-3.1-8b-instant".into(); }
                                 "OpenRouter" => { self.settings.base_url = "https://openrouter.ai/api/v1".into(); self.settings.model = "openai/gpt-4o-mini".into(); }
+                                "Anthropic" => { self.settings.base_url = "https://api.anthropic.com/v1".into(); self.settings.model = "claude-3-5-haiku-latest".into(); }
+                                "Gemini" => { self.settings.base_url = "https://generativelanguage.googleapis.com/v1beta".into(); self.settings.model = "gemini-1.5-flash".into(); }
                                 _ => {}
                             }
                         }
@@ -815,11 +889,22 @@ impl FolioApp {
     fn search_ui(&mut self, ui: &mut egui::Ui) {
         self.top_bar(ui, "Web Search", true);
         ui.horizontal(|ui| {
-            let resp = ui.add(TextEdit::singleline(&mut self.search_query).hint_text("Search the web…").desired_width(ui.available_width() - 100.0).font(FontId::proportional(16.0)));
+            let resp = ui.add(TextEdit::singleline(&mut self.search_query).hint_text("Search the web…").desired_width(ui.available_width() - 148.0).font(FontId::proportional(16.0)));
             let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if !self.search_query.is_empty() && icon_button(ui, "close", false).clicked() { self.search_query.clear(); self.search_hits.clear(); }
             if ui.add(egui::Button::new(RichText::new("Search").strong().color(Color32::WHITE)).fill(BLUE)).clicked() || enter { self.run_search(); }
         });
         if !self.busy.is_empty() { ui.label(RichText::new(&self.busy).size(13.0).color(MUTED)); }
+        else if !self.search_hits.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{} web results", self.search_hits.len())).size(12.5).color(MUTED));
+                if ui.button("Save top 3 as note").clicked() {
+                    let mut body = format!("Web search: {}\n\n", self.search_query);
+                    for h in self.search_hits.iter().take(3) { body.push_str(&format!("• {}\n{}\n{}\n\n", h.title, h.url, h.snippet)); }
+                    self.new_note(&format!("Search · {}", self.search_query), &body, "blue", "text");
+                }
+            });
+        }
         ui.add_space(8.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
             let hits = self.search_hits.clone();
@@ -830,10 +915,13 @@ impl FolioApp {
                     if !hit.snippet.is_empty() { ui.add_space(3.0); ui.label(RichText::new(&hit.snippet).size(13.5).color(MUTED)); }
                     ui.add_space(3.0);
                     ui.label(RichText::new(&hit.url).size(11.0).color(Color32::from_rgb(128, 134, 139)));
-                    if ui.button("Save to note").clicked() {
-                        let body = format!("{}\n{}\n\n{}", hit.title, hit.url, hit.snippet);
-                        self.new_note(&hit.title, &body, "blue", "text");
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new(RichText::new("Save to note").color(BLUE))).clicked() {
+                            let body = format!("{}\n{}\n\n{}", hit.title, hit.url, hit.snippet);
+                            self.new_note(&hit.title, &body, "blue", "text");
+                        }
+                        if ui.button("Copy link").clicked() { ui.ctx().copy_text(hit.url.clone()); }
+                    });
                 });
                 ui.add_space(10.0);
             }
@@ -869,18 +957,31 @@ impl FolioApp {
     fn archive_ui(&mut self, ui: &mut egui::Ui) {
         self.top_bar(ui, "Archive", true);
         let archived: Vec<Note> = self.notes.iter().filter(|n| n.archived && n.trashed_at == 0).cloned().collect();
+        if archived.is_empty() {
+            ui.add_space(50.0);
+            ui.vertical_centered(|ui| {
+                paint_icon(ui.painter(), egui::Rect::from_center_size(ui.cursor().min + Vec2::new(180.0, 28.0), Vec2::splat(64.0)), "archive", Color32::from_rgb(190, 193, 198));
+                ui.add_space(56.0);
+                ui.label(RichText::new("Nothing archived").size(20.0).color(TEXT));
+                ui.label(RichText::new("Archive finished notes to keep your feed clean.").size(14.0).color(MUTED));
+            });
+            return;
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
-            if archived.is_empty() { ui.add_space(40.0); ui.vertical_centered(|ui| { ui.label("Nothing archived"); }); }
             for n in archived {
-                egui::Frame::NONE.fill(CARD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(14)).show(ui, |ui| {
+                egui::Frame::NONE.fill(self.tint_color(&n.tint)).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(14)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(if n.title.trim().is_empty() { "Untitled" } else { &n.title }).size(16.0).strong());
+                    let preview: String = n.body.split_whitespace().take(22).collect::<Vec<_>>().join(" ");
+                    if !preview.is_empty() { ui.label(RichText::new(preview).size(13.0).color(MUTED)); }
+                    ui.label(RichText::new(format!("{} · edited {}", n.kind.to_uppercase(), short_date(n.updated_at))).size(11.0).color(Color32::from_rgb(128, 134, 139)));
+                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Unarchive").clicked() {
-                            if let Some(x) = self.notes.iter_mut().find(|x| x.id == n.id) { x.archived = false; }
+                        if ui.add(egui::Button::new(RichText::new("Unarchive").color(BLUE))).clicked() {
+                            if let Some(x) = self.notes.iter_mut().find(|x| x.id == n.id) { x.archived = false; x.updated_at = now_ms(); }
                             self.save();
                         }
-                        if ui.button("Move to Trash").clicked() {
+                        if ui.add(egui::Button::new(RichText::new("Move to Trash").color(Color32::from_rgb(180, 40, 40)))).clicked() {
                             if let Some(x) = self.notes.iter_mut().find(|x| x.id == n.id) { x.archived = false; x.trashed_at = now_ms(); }
                             self.save();
                         }
@@ -890,7 +991,6 @@ impl FolioApp {
             }
         });
     }
-
     fn sheet_ui(&mut self, ctx: &egui::Context) {
         if self.sheet == Sheet::None { return; }
         let mut close = false;
@@ -911,26 +1011,34 @@ impl FolioApp {
                     ("list", "Daily log", "A fresh log for today", "Daily log", "## Done\n- \n\n## In progress\n- \n\n## Tomorrow\n- [ ] \n", "yellow", "text"),
                     ("box", "Bug report", "Repro, expected, actual", "Bug report", "## Summary\n\n## Steps\n1. \n\n## Expected\n\n## Actual\n", "pink", "text"),
                     ("person", "Meeting notes", "Agenda, decisions, actions", "Meeting notes", "## Attendees\n- \n\n## Agenda\n- \n\n## Action items\n- [ ] \n", "purple", "text")];
-                for (icon, name, desc, title, body, tint, kind) in options {
-                    let resp = egui::Frame::NONE.fill(Color32::from_rgb(248, 249, 250)).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(10)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                let cell_w = (ui.available_width() - 8.0) / 2.0;
+                egui::ScrollArea::vertical().id_salt("create_grid").max_height(ctx.screen_rect().height() * 0.52).show(ui, |ui| {
+                    for pair in options.chunks(2) {
                         ui.horizontal(|ui| {
-                            let (irect, _) = ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
-                            ui.painter().circle_filled(irect.center(), 17.0, Color32::from_rgb(232, 240, 254));
-                            paint_icon(ui.painter(), irect, icon, BLUE);
-                            ui.vertical(|ui| { ui.label(RichText::new(name).size(15.0).strong()); ui.label(RichText::new(desc).size(11.5).color(MUTED)); });
+                            for (icon, name, desc, title, body, tint, kind) in pair {
+                                let resp = egui::Frame::NONE.fill(Color32::from_rgb(248, 249, 250)).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                                    ui.set_width(cell_w - 22.0);
+                                    ui.set_min_height(68.0);
+                                    let (irect, _) = ui.allocate_exact_size(Vec2::splat(30.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(irect.center(), 15.0, Color32::from_rgb(232, 240, 254));
+                                    paint_icon(ui.painter(), irect, icon, BLUE);
+                                    ui.add_space(3.0);
+                                    ui.label(RichText::new(*name).size(14.0).strong());
+                                    ui.label(RichText::new(*desc).size(10.5).color(MUTED));
+                                }).response;
+                                if ui.interact(resp.rect, ui.id().with(("opt", *name)), egui::Sense::click()).clicked() {
+                                    match *kind {
+                                        "agent" => self.view = View::Agent,
+                                        "search" => self.view = View::Search,
+                                        _ => self.new_note(title, body, tint, kind),
+                                    }
+                                    close = true;
+                                }
+                            }
                         });
-                    }).response;
-                    if ui.interact(resp.rect, ui.id().with(("opt", name)), egui::Sense::click()).clicked() {
-                        match kind {
-                            "agent" => self.view = View::Agent,
-                            "search" => self.view = View::Search,
-                            _ => self.new_note(title, body, tint, kind),
-                        }
-                        close = true;
+                        ui.add_space(8.0);
                     }
-                    ui.add_space(6.0);
-                }
+                });
             });
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { close = true; }
         if close { self.sheet = Sheet::None; }
@@ -1058,6 +1166,10 @@ fn load_notes(path: &Path) -> Vec<Note> {
 }
 fn load_settings(path: &Path) -> Settings {
     fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Settings>(&t).ok()).unwrap_or_default()
+}
+fn short_date(ms: i64) -> String {
+    let days = ((now_ms() - ms).max(0)) / 86_400_000;
+    if days == 0 { "today".into() } else if days == 1 { "yesterday".into() } else { format!("{}d ago", days) }
 }
 fn now_ms() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
 fn new_id(now: i64) -> String { format!("n-{}-{}", now, (now * 7919) % 100000) }

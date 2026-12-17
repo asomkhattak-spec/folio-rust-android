@@ -1,4 +1,4 @@
-# Folio Rust 0.4 — Local Notes + AI Agent + Web Search
+# Folio Rust 0.5 — Local Notes + AI Agent + Web Search
 
 Pure-Rust Android GUI rebuild of Folio using `eframe`/`egui` + `glow` (OpenGL ES) on Android `NativeActivity`. No Java, Kotlin, AndroidX or XML layouts. **No sign-in / no cloud account — everything is a local account on device.**
 
@@ -10,6 +10,17 @@ Designed after the reference Keep-style screenshots:
 - Bottom **Take a note…** bar with quick actions
 - Editor with Title / Note fields, color dots, pin, trash, Text / List / Code modes, character + word footer
 - Bottom-sheet quick create menu (Text, List, Code, AI Agent, Web Search, Daily log, Bug report, Meeting notes)
+
+## New in 0.5.0
+- **New app logo** — adaptive/legacy launcher icon: blue gradient tile, white folded note sheet, yellow accent bar and AI sparkle
+- **2-column quick-create sheet** with scroll and circular vector icon badges
+- **Search** clear button + live match count line
+- **Enhanced Trash & Archive** cards: previews, kind, relative date, icon empty states
+- **Agent providers** now include **Anthropic** and **Google Gemini** in addition to OpenAI / Groq / OpenRouter / Custom
+- **Web Search**: result count, clear button, Copy link, Save top 3 as note
+- **Checklists**: Clear completed button
+- **Drawing**: white eraser swatch
+- Local account screen shows stored-note count and autosave status
 
 ## New in 0.4.0
 - Vector-drawn custom icons (no emoji/tofu glyphs) across header, cards, editor toolbar and menus
@@ -47,5 +58,5 @@ Designed after the reference Keep-style screenshots:
 ```sh
 ./bin/build    # needs Rust + aarch64-linux-android + Android NDK 26.3.11579264 + build-tools 34
 ```
-Output: `dist/folio-rust-0.4.0.apk` (~2.3 MB, arm64-v8a, `dev.folio.notes.rs`, minSdk 24).
+Output: `dist/folio-rust-0.5.0.apk` (~2.3 MB, arm64-v8a, `dev.folio.notes.rs`, minSdk 24).
 It bundles the Rust/egui/glow runtime, default fonts, and rustls TLS (~2.3 MB compressed) — still tiny compared to typical Play Store apps.
