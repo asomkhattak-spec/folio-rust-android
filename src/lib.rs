@@ -259,15 +259,21 @@ impl FolioApp {
     fn top_bar(&mut self, ui: &mut egui::Ui, title: &str, back: bool) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
+            ui.add_space(8.0);
             if back {
-                if ui.add(egui::Button::new(RichText::new("←").size(22.0)).frame(false)).clicked() { self.view = View::List; }
+                if icon_button(ui, "back", false).clicked() { self.view = View::List; }
             } else {
-                ui.label(RichText::new("☰").size(22.0).color(MUTED));
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(42.0), egui::Sense::hover());
+                paint_icon(ui.painter(), rect, "menu", MUTED);
             }
+            ui.add_space(4.0);
             ui.label(RichText::new(title).size(22.0).strong().color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(egui::Button::new(RichText::new("L").strong().color(BLUE)).fill(Color32::from_rgb(232, 240, 254))
-                    .corner_radius(CornerRadius::same(20)).min_size(Vec2::splat(36.0))).clicked() { self.view = View::Account; }
+                ui.add_space(8.0);
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::click());
+                ui.painter().circle_filled(rect.center(), 19.0, Color32::from_rgb(211, 227, 253));
+                paint_icon(ui.painter(), rect, "person", Color32::from_rgb(24, 90, 188));
+                if resp.clicked() { self.view = View::Account; }
             });
         });
         ui.add_space(4.0);
@@ -397,32 +403,38 @@ impl FolioApp {
         ui.add_space(pad);
         ui.horizontal(|ui| {
             ui.add_space(pad);
-            ui.label(RichText::new("☰").size(22.0).color(MUTED));
-            ui.add_space(4.0);
+            let (mrect, _) = ui.allocate_exact_size(Vec2::splat(36.0), egui::Sense::hover());
+            paint_icon(ui.painter(), mrect, "menu", MUTED);
+            ui.add_space(2.0);
             // Keep-style search pill
-            let avail = ui.available_width() - 58.0;
+            let avail = ui.available_width() - 62.0;
             egui::Frame::NONE.fill(CARD).corner_radius(CornerRadius::same(26)).stroke(Stroke::new(1.0_f32, BORDER))
-                .inner_margin(Margin::symmetric(16, 9)).show(ui, |ui| {
+                .inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("🔍").size(15.0));
-                        let resp = ui.add(TextEdit::singleline(&mut self.query).hint_text("Search notes")
+                        let (srect, _) = ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), srect, "search", MUTED);
+                        let resp = ui.add(TextEdit::singleline(&mut self.query).hint_text("Search Folio")
                             .frame(false).desired_width(avail).font(FontId::proportional(16.0)));
                         let _ = resp;
                     });
                 });
-            if ui.add(egui::Button::new(RichText::new("L").strong().color(BLUE)).fill(Color32::from_rgb(232, 240, 254))
-                .corner_radius(CornerRadius::same(20)).min_size(Vec2::splat(38.0))).clicked() { self.view = View::Account; }
+            let (arect, aresp) = ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::click());
+            ui.painter().circle_filled(arect.center(), 19.0, Color32::from_rgb(211, 227, 253));
+            let initial = self.settings.account_name.chars().next().unwrap_or('L').to_uppercase().next().unwrap_or('L');
+            ui.painter().text(arect.center(), egui::Align2::CENTER_CENTER, initial.to_string(), FontId::proportional(16.0), Color32::from_rgb(24, 90, 188));
+            if aresp.clicked() { self.view = View::Account; }
         });
         ui.add_space(8.0);
         let notes = self.visible();
         if notes.is_empty() {
-            ui.add_space(110.0);
+            ui.add_space(90.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("▤").size(72.0).color(Color32::from_rgb(218, 220, 224)));
-                ui.add_space(16.0);
                 ui.label(RichText::new("Notes you add appear here").size(21.0).color(TEXT));
-                ui.add_space(4.0);
+                ui.add_space(18.0);
                 ui.label(RichText::new("Tap a draft to get started").size(15.0).color(MUTED));
+                ui.add_space(36.0);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(340.0, 190.0), egui::Sense::hover());
+                paint_empty_art(ui.painter(), rect.center());
             });
         } else {
             egui::ScrollArea::vertical().id_salt("notes").auto_shrink([false; 2]).show(ui, |ui| {
@@ -443,7 +455,10 @@ impl FolioApp {
                                 ui.set_min_height(64.0);
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(&title).size(15.5).strong().color(TEXT));
-                                    if n.pinned { ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.label(RichText::new("📌").size(12.0)); }); }
+                                    if n.pinned { ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                                        paint_icon(ui.painter(), r, "pin", Color32::from_rgb(95, 99, 104));
+                                    }); }
                                 });
                                 if n.kind == "drawing" {
                                     ui.add_space(4.0);
@@ -479,11 +494,10 @@ impl FolioApp {
                             self.new_note("", "", "white", "text");
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.add(egui::Button::new(RichText::new("⋯").size(18.0)).frame(false)).clicked() { self.view = View::More; }
-                            if ui.add(egui::Button::new(RichText::new("✦").size(18.0).color(BLUE)).frame(false)).clicked() { self.view = View::Agent; }
-                            if ui.add(egui::Button::new(RichText::new("☑").size(18.0)).frame(false)).on_hover_text("Checklist").clicked() {
-                                self.sheet = Sheet::Create;
-                            }
+                            if icon_button(ui, "more", false).on_hover_text("More").clicked() { self.view = View::More; }
+                            if icon_button(ui, "spark", false).on_hover_text("AI Agent").clicked() { self.view = View::Agent; }
+                            if icon_button(ui, "edit", false).on_hover_text("Drawing").clicked() { self.new_note("Drawing", "", "white", "drawing"); }
+                            if icon_button(ui, "check", false).on_hover_text("Checklist").clicked() { self.new_note("Checklist", "- [ ] First task\n- [ ] Second task\n", "green", "checklist"); }
                         });
                     });
                 });
@@ -498,18 +512,18 @@ impl FolioApp {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_space(pad - 4.0);
-            if ui.add(egui::Button::new(RichText::new("←").size(22.0)).frame(false)).clicked() { self.sync(); self.view = View::List; return; }
+            if icon_button(ui, "back", false).clicked() { self.sync(); self.view = View::List; return; }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(pad - 4.0);
-                if ui.add(egui::Button::new(RichText::new("🗑").size(17.0)).frame(false)).on_hover_text("Move to Recycle Bin").clicked() {
+                if icon_button(ui, "trash", false).on_hover_text("Move to Recycle Bin").clicked() {
                     if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.trashed_at = now_ms(); }
                     self.active = None; self.view = View::List; self.save(); return;
                 }
-                if ui.add(egui::Button::new(RichText::new("▣").size(17.0)).frame(false)).on_hover_text("Archive").clicked() {
+                if icon_button(ui, "archive", false).on_hover_text("Archive").clicked() {
                     if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.archived = true; n.updated_at = now_ms(); }
                     self.save(); self.active = None; self.view = View::List; return;
                 }
-                if ui.add(egui::Button::new(RichText::new("⧉").size(17.0)).frame(false)).on_hover_text("Duplicate").clicked() {
+                if icon_button(ui, "copy", false).on_hover_text("Duplicate").clicked() {
                     self.sync();
                     if let Some(src) = self.notes.iter().find(|n| n.id == id).cloned() {
                         let now = now_ms();
@@ -521,8 +535,7 @@ impl FolioApp {
                         return;
                     }
                 }
-                let pin_icon = if pinned { "📌" } else { "📍" };
-                if ui.add(egui::Button::new(RichText::new(pin_icon).size(17.0)).frame(false)).on_hover_text("Pin").clicked() {
+                if icon_button(ui, "pin", pinned).on_hover_text("Pin").clicked() {
                     if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.pinned = !n.pinned; }
                     self.save();
                 }
@@ -615,12 +628,12 @@ impl FolioApp {
                 let mut remove_idx: Option<usize> = None;
                 for (i, (done, text)) in items.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new(if *done { "☑" } else { "☐" }).size(18.0).color(if *done { BLUE } else { MUTED })).frame(false)).clicked() {
+                        if icon_button(ui, if *done { "check" } else { "box" }, *done).clicked() {
                             *done = !*done; changed = true;
                         }
                         let resp = ui.add(TextEdit::singleline(text).frame(false).desired_width(ui.available_width() - 48.0).font(FontId::proportional(17.0)));
                         if resp.changed() { changed = true; }
-                        if ui.add(egui::Button::new(RichText::new("×").size(16.0).color(MUTED)).frame(false)).clicked() { remove_idx = Some(i); }
+                        if icon_button(ui, "close", false).clicked() { remove_idx = Some(i); }
                     });
                     ui.add_space(2.0);
                 }
@@ -645,19 +658,18 @@ impl FolioApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add_space(pad);
-            let kinds = [("text", "T  Text"), ("checklist", "☑  List"), ("code", "</>  Code"), ("drawing", "✎  Draw")];
-            for (k, label) in kinds {
+            let kinds = [("text", "text", "Text"), ("checklist", "list", "List"), ("code", "code", "Code"), ("drawing", "edit", "Draw")];
+            for (k, icon, label) in kinds {
                 let active = kind == k;
-                if ui.add(egui::Button::new(RichText::new(label).size(12.5).strong().color(if active { BLUE } else { MUTED }))
-                    .fill(if active { Color32::from_rgb(232, 240, 248) } else { Color32::TRANSPARENT }).frame(active)).clicked() {
+                if tool_button(ui, icon, label, active).clicked() {
                     if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.kind = k.into(); n.updated_at = now_ms(); }
                     self.save();
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(pad - 4.0);
-                if ui.add(egui::Button::new(RichText::new("🌐").size(18.0)).frame(false)).on_hover_text("Web search").clicked() { self.view = View::Search; }
-                if ui.add(egui::Button::new(RichText::new("✦").size(18.0).color(BLUE)).frame(false)).on_hover_text("AI Agent").clicked() { self.view = View::Agent; }
+                if icon_button(ui, "globe", false).on_hover_text("Web search").clicked() { self.view = View::Search; }
+                if icon_button(ui, "spark", false).on_hover_text("AI Agent").clicked() { self.view = View::Agent; }
             });
         });
         ui.add_space(4.0);
@@ -890,19 +902,22 @@ impl FolioApp {
                 ui.label(RichText::new("New note").size(20.0).strong());
                 ui.label(RichText::new("Choose what to create").size(12.5).color(MUTED));
                 ui.add_space(8.0);
-                let options = [("T", "Text", "A simple note", "", "", "white", "text"),
-                    ("☑", "List", "Checklist with - [ ] tasks", "Checklist", "- [ ] First task\n- [ ] Second task\n- [ ] Third task\n", "green", "checklist"),
-                    ("</>", "Code", "Monospace code note", "Code snippet", "// Write code here\n\nfn main() {\n    println!(\"Hello, Folio\");\n}\n", "blue", "code"),
-                    ("✦", "AI Agent", "Chat with your notes", "", "", "white", "agent"),
-                    ("🌐", "Web Search", "Search the web and save results", "", "", "white", "search"),
-                    ("◷", "Daily log", "A fresh log for today", "Daily log", "## Done\n- \n\n## In progress\n- \n\n## Tomorrow\n- [ ] \n", "yellow", "text"),
-                    ("!", "Bug report", "Repro, expected, actual", "Bug report", "## Summary\n\n## Steps\n1. \n\n## Expected\n\n## Actual\n", "pink", "text"),
-                    ("◎", "Meeting notes", "Agenda, decisions, actions", "Meeting notes", "## Attendees\n- \n\n## Agenda\n- \n\n## Action items\n- [ ] \n", "purple", "text")];
-                for (glyph, name, desc, title, body, tint, kind) in options {
-                    let resp = egui::Frame::NONE.fill(Color32::from_rgb(248, 249, 250)).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(12)).show(ui, |ui| {
+                let options = [("text", "Text", "A simple note", "", "", "white", "text"),
+                    ("list", "List", "Checklist with - [ ] tasks", "Checklist", "- [ ] First task\n- [ ] Second task\n- [ ] Third task\n", "green", "checklist"),
+                    ("edit", "Drawing", "Sketch with finger or stylus", "Drawing", "", "white", "drawing"),
+                    ("code", "Code", "Monospace code note", "Code snippet", "// Write code here\n\nfn main() {\n    println!(\"Hello, Folio\");\n}\n", "blue", "code"),
+                    ("spark", "AI Agent", "Chat with your notes", "", "", "white", "agent"),
+                    ("globe", "Web Search", "Search the web and save results", "", "", "white", "search"),
+                    ("list", "Daily log", "A fresh log for today", "Daily log", "## Done\n- \n\n## In progress\n- \n\n## Tomorrow\n- [ ] \n", "yellow", "text"),
+                    ("box", "Bug report", "Repro, expected, actual", "Bug report", "## Summary\n\n## Steps\n1. \n\n## Expected\n\n## Actual\n", "pink", "text"),
+                    ("person", "Meeting notes", "Agenda, decisions, actions", "Meeting notes", "## Attendees\n- \n\n## Agenda\n- \n\n## Action items\n- [ ] \n", "purple", "text")];
+                for (icon, name, desc, title, body, tint, kind) in options {
+                    let resp = egui::Frame::NONE.fill(Color32::from_rgb(248, 249, 250)).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(10)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(glyph).size(16.0).strong().color(BLUE));
+                            let (irect, _) = ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
+                            ui.painter().circle_filled(irect.center(), 17.0, Color32::from_rgb(232, 240, 254));
+                            paint_icon(ui.painter(), irect, icon, BLUE);
                             ui.vertical(|ui| { ui.label(RichText::new(name).size(15.0).strong()); ui.label(RichText::new(desc).size(11.5).color(MUTED)); });
                         });
                     }).response;
@@ -960,6 +975,83 @@ fn serialize_checklist_items(items: &[(bool, String)]) -> String {
 }
 fn checklist_done(body: &str) -> usize { parse_checklist_items(body).iter().filter(|(d, _)| *d).count() }
 fn checklist_total(body: &str) -> usize { parse_checklist_items(body).len() }
+
+
+fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: &str, color: Color32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.28;
+    let st = Stroke::new(2.0_f32, color);
+    match icon {
+        "menu" => { for i in -1..=1 { let y = c.y + i as f32 * r * 0.7; painter.line_segment([egui::pos2(c.x - r, y), egui::pos2(c.x + r, y)], st); } }
+        "search" => { painter.circle_stroke(egui::pos2(c.x - r * 0.2, c.y - r * 0.2), r * 0.75, st); painter.line_segment([egui::pos2(c.x + r * 0.35, c.y + r * 0.35), egui::pos2(c.x + r * 0.95, c.y + r * 0.95)], st); }
+        "back" => { painter.line_segment([egui::pos2(c.x + r * 0.4, c.y - r * 0.8), egui::pos2(c.x - r * 0.4, c.y)], st); painter.line_segment([egui::pos2(c.x - r * 0.4, c.y), egui::pos2(c.x + r * 0.4, c.y + r * 0.8)], st); painter.line_segment([egui::pos2(c.x - r * 0.4, c.y), egui::pos2(c.x + r, c.y)], st); }
+        "plus" => { painter.line_segment([egui::pos2(c.x - r, c.y), egui::pos2(c.x + r, c.y)], st); painter.line_segment([egui::pos2(c.x, c.y - r), egui::pos2(c.x, c.y + r)], st); }
+        "check" => { painter.line_segment([egui::pos2(c.x - r * 0.85, c.y), egui::pos2(c.x - r * 0.15, c.y + r * 0.65)], st); painter.line_segment([egui::pos2(c.x - r * 0.15, c.y + r * 0.65), egui::pos2(c.x + r * 0.9, c.y - r * 0.65)], st); }
+        "pin" => { painter.circle_stroke(egui::pos2(c.x, c.y - r * 0.45), r * 0.55, st); painter.line_segment([egui::pos2(c.x, c.y + r * 0.1), egui::pos2(c.x, c.y + r)], st); }
+        "trash" => { painter.line_segment([egui::pos2(c.x - r, c.y - r * 0.6), egui::pos2(c.x + r, c.y - r * 0.6)], st); painter.line_segment([egui::pos2(c.x - r * 0.5, c.y - r * 0.6), egui::pos2(c.x - r * 0.5, c.y - r)], st); painter.line_segment([egui::pos2(c.x - r * 0.5, c.y - r), egui::pos2(c.x + r * 0.5, c.y - r)], st); painter.line_segment([egui::pos2(c.x + r * 0.5, c.y - r), egui::pos2(c.x + r * 0.5, c.y - r * 0.6)], st); painter.line_segment([egui::pos2(c.x - r * 0.75, c.y - r * 0.6), egui::pos2(c.x - r * 0.55, c.y + r)], st); painter.line_segment([egui::pos2(c.x - r * 0.55, c.y + r), egui::pos2(c.x + r * 0.55, c.y + r)], st); painter.line_segment([egui::pos2(c.x + r * 0.55, c.y + r), egui::pos2(c.x + r * 0.75, c.y - r * 0.6)], st); }
+        "archive" => { let box_rect = egui::Rect::from_min_max(egui::pos2(c.x - r, c.y - r * 0.8), egui::pos2(c.x + r, c.y - r * 0.1)); painter.rect_stroke(box_rect, CornerRadius::same(2), st, egui::StrokeKind::Inside); painter.rect_stroke(egui::Rect::from_min_max(egui::pos2(c.x - r * 0.8, c.y - r * 0.1), egui::pos2(c.x + r * 0.8, c.y + r)), CornerRadius::same(2), st, egui::StrokeKind::Inside); painter.line_segment([egui::pos2(c.x - r * 0.35, c.y + r * 0.35), egui::pos2(c.x + r * 0.35, c.y + r * 0.35)], st); }
+        "copy" => { painter.rect_stroke(egui::Rect::from_min_max(egui::pos2(c.x - r * 0.9, c.y - r * 0.9), egui::pos2(c.x + r * 0.35, c.y + r * 0.35)), CornerRadius::same(2), st, egui::StrokeKind::Inside); painter.rect_stroke(egui::Rect::from_min_max(egui::pos2(c.x - r * 0.35, c.y - r * 0.35), egui::pos2(c.x + r * 0.9, c.y + r * 0.9)), CornerRadius::same(2), st, egui::StrokeKind::Inside); }
+        "edit" => { painter.line_segment([egui::pos2(c.x - r * 0.8, c.y + r * 0.8), egui::pos2(c.x + r * 0.65, c.y - r * 0.65)], st); painter.line_segment([egui::pos2(c.x + r * 0.25, c.y - r * 0.95), egui::pos2(c.x + r * 0.95, c.y - r * 0.25)], st); painter.line_segment([egui::pos2(c.x - r * 0.8, c.y + r * 0.8), egui::pos2(c.x - r * 0.2, c.y + r * 0.65)], st); }
+        "globe" => { painter.circle_stroke(c, r * 0.95, st); painter.line_segment([egui::pos2(c.x - r * 0.95, c.y), egui::pos2(c.x + r * 0.95, c.y)], st); painter.line_segment([egui::pos2(c.x, c.y - r * 0.95), egui::pos2(c.x, c.y + r * 0.95)], st); painter.circle_stroke(c, r * 0.5, Stroke::new(1.4_f32, color)); }
+        "spark" => { let p = |x: f32, y: f32| egui::pos2(c.x + x * r, c.y + y * r); painter.line_segment([p(0.0, -1.0), p(0.0, 1.0)], st); painter.line_segment([p(-1.0, 0.0), p(1.0, 0.0)], st); painter.line_segment([p(-0.55, -0.55), p(0.55, 0.55)], Stroke::new(1.4_f32, color)); painter.line_segment([p(0.55, -0.55), p(-0.55, 0.55)], Stroke::new(1.4_f32, color)); }
+        "more" => { for i in -1..=1 { painter.circle_filled(egui::pos2(c.x + i as f32 * r * 0.65, c.y), r * 0.17, color); } }
+        "close" => { painter.line_segment([egui::pos2(c.x - r * 0.7, c.y - r * 0.7), egui::pos2(c.x + r * 0.7, c.y + r * 0.7)], st); painter.line_segment([egui::pos2(c.x + r * 0.7, c.y - r * 0.7), egui::pos2(c.x - r * 0.7, c.y + r * 0.7)], st); }
+        "grid" => { for ix in -1..=1 { for iy in [-1.0_f32, 1.0_f32] { let rr = egui::Rect::from_center_size(egui::pos2(c.x + ix as f32 * r * 0.55, c.y + iy * r * 0.55), Vec2::splat(r * 0.42)); painter.rect_filled(rr, CornerRadius::same(1), color); } } }
+        "list" => { for i in [-0.7_f32, 0.0, 0.7] { painter.line_segment([egui::pos2(c.x - r * 0.7, c.y + i * r), egui::pos2(c.x + r * 0.9, c.y + i * r)], st); painter.circle_filled(egui::pos2(c.x - r * 0.95, c.y + i * r), 1.3, color); } }
+        "person" => { painter.circle_stroke(egui::pos2(c.x, c.y - r * 0.35), r * 0.45, st); painter.line_segment([egui::pos2(c.x - r * 0.75, c.y + r * 0.85), egui::pos2(c.x - r * 0.5, c.y + r * 0.15)], st); painter.line_segment([egui::pos2(c.x - r * 0.5, c.y + r * 0.15), egui::pos2(c.x + r * 0.5, c.y + r * 0.15)], st); painter.line_segment([egui::pos2(c.x + r * 0.5, c.y + r * 0.15), egui::pos2(c.x + r * 0.75, c.y + r * 0.85)], st); }
+        "text" => { painter.line_segment([egui::pos2(c.x - r, c.y - r * 0.6), egui::pos2(c.x + r, c.y - r * 0.6)], st); painter.line_segment([egui::pos2(c.x - r, c.y), egui::pos2(c.x + r, c.y)], st); painter.line_segment([egui::pos2(c.x - r, c.y + r * 0.6), egui::pos2(c.x + r * 0.3, c.y + r * 0.6)], st); }
+        "code" => { painter.line_segment([egui::pos2(c.x - r * 0.35, c.y - r * 0.65), egui::pos2(c.x - r, c.y)], st); painter.line_segment([egui::pos2(c.x - r, c.y), egui::pos2(c.x - r * 0.35, c.y + r * 0.65)], st); painter.line_segment([egui::pos2(c.x + r * 0.35, c.y - r * 0.65), egui::pos2(c.x + r, c.y)], st); painter.line_segment([egui::pos2(c.x + r, c.y), egui::pos2(c.x + r * 0.35, c.y + r * 0.65)], st); painter.line_segment([egui::pos2(c.x + r * 0.2, c.y - r * 0.8), egui::pos2(c.x - r * 0.2, c.y + r * 0.8)], st); }
+        "box" => { painter.rect_stroke(egui::Rect::from_center_size(c, Vec2::splat(r * 1.5)), CornerRadius::same(3), st, egui::StrokeKind::Inside); }
+        "image" => { painter.rect_stroke(egui::Rect::from_center_size(c, Vec2::new(r * 2.0, r * 1.6)), CornerRadius::same(2), st, egui::StrokeKind::Inside); painter.circle_filled(egui::pos2(c.x - r * 0.4, c.y - r * 0.35), r * 0.18, color); painter.line_segment([egui::pos2(c.x - r * 0.8, c.y + r * 0.5), egui::pos2(c.x - r * 0.1, c.y - r * 0.1)], st); painter.line_segment([egui::pos2(c.x - r * 0.1, c.y - r * 0.1), egui::pos2(c.x + r * 0.8, c.y + r * 0.5)], st); }
+        "audio" => { painter.line_segment([egui::pos2(c.x - r * 0.5, c.y - r * 0.25), egui::pos2(c.x - r * 0.5, c.y + r * 0.25)], st); painter.line_segment([egui::pos2(c.x - r * 0.5, c.y - r * 0.25), egui::pos2(c.x + r * 0.1, c.y - r * 0.5)], st); painter.line_segment([egui::pos2(c.x + r * 0.1, c.y - r * 0.5), egui::pos2(c.x + r * 0.1, c.y + r * 0.5)], st); painter.line_segment([egui::pos2(c.x - r * 0.5, c.y + r * 0.25), egui::pos2(c.x + r * 0.1, c.y + r * 0.5)], st); painter.circle_stroke(egui::pos2(c.x - r * 0.65, c.y + r * 0.55), r * 0.28, st); }
+        _ => { painter.circle_stroke(c, r * 0.7, st); }
+    }
+}
+
+fn icon_button(ui: &mut egui::Ui, icon: &str, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(42.0), egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    if resp.hovered() || active {
+        painter.circle_filled(rect.center(), 20.0, if active { Color32::from_rgb(232, 240, 254) } else { Color32::from_rgb(232, 234, 237) });
+    }
+    paint_icon(&painter, rect, icon, if active { BLUE } else { MUTED });
+    resp
+}
+
+fn tool_button(ui: &mut egui::Ui, icon: &str, label: &str, active: bool) -> egui::Response {
+    let text_w = label.chars().count() as f32 * 7.5;
+    let w = 28.0 + text_w + 12.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    if active { painter.rect_filled(rect, CornerRadius::same(14), Color32::from_rgb(232, 240, 254)); }
+    else if resp.hovered() { painter.rect_filled(rect, CornerRadius::same(14), Color32::from_rgb(240, 242, 245)); }
+    let col = if active { BLUE } else { MUTED };
+    paint_icon(&painter, egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(24.0)), icon, col);
+    painter.text(egui::pos2(rect.left() + 32.0, rect.center().y), egui::Align2::LEFT_CENTER, label, FontId::proportional(13.0), col);
+    resp
+}
+
+fn paint_empty_art(painter: &egui::Painter, center: egui::Pos2) {
+    // Keep-style colorful empty illustration: purple card + blue tab + yellow strip.
+    let card = |min: egui::Pos2, size: Vec2, color: Color32, radius: u8| {
+        painter.rect_filled(egui::Rect::from_min_size(min, size), CornerRadius::same(radius), color);
+        painter.rect_stroke(egui::Rect::from_min_size(min, size), CornerRadius::same(radius), Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 18)), egui::StrokeKind::Inside);
+    };
+    let x = center.x;
+    let y = center.y;
+    card(egui::pos2(x - 128.0, y - 66.0), Vec2::new(180.0, 126.0), Color32::from_rgb(211, 191, 219), 10);
+    card(egui::pos2(x + 44.0, y + 2.0), Vec2::new(86.0, 84.0), Color32::from_rgb(211, 227, 253), 10);
+    card(egui::pos2(x - 144.0, y + 68.0), Vec2::new(276.0, 46.0), Color32::from_rgb(255, 248, 185), 10);
+    let line = Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(80, 60, 100, 90));
+    for i in 0..3 {
+        let yy = y - 36.0 + i as f32 * 20.0;
+        painter.line_segment([egui::pos2(x - 108.0, yy), egui::pos2(x - 108.0 + 120.0 - i as f32 * 18.0, yy)], line);
+    }
+    let bar = Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(80, 90, 130, 80));
+    painter.line_segment([egui::pos2(x + 58.0, y + 30.0), egui::pos2(x + 112.0, y + 30.0)], bar);
+    painter.line_segment([egui::pos2(x + 58.0, y + 46.0), egui::pos2(x + 96.0, y + 46.0)], bar);
+    painter.line_segment([egui::pos2(x - 120.0, y + 91.0), egui::pos2(x - 20.0, y + 91.0)], Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(120, 100, 40, 85)));
+}
 
 fn load_notes(path: &Path) -> Vec<Note> {
     fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<StoreFile>(&t).ok()).map(|f| f.notes).unwrap_or_default()
