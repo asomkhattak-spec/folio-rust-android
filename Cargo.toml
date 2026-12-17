@@ -1,0 +1,20 @@
+[package]
+name = "folio-rs"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "main"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+android-activity = { version = "0.6", features = ["native-activity"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
