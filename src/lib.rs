@@ -14,6 +14,14 @@ const YELLOW: Color32 = Color32::from_rgb(251, 188, 4);
 const BORDER: Color32 = Color32::from_rgb(218, 220, 224);
 
 #[derive(Serialize, Deserialize, Clone)]
+struct InkStroke {
+    #[serde(default)] color: [u8; 3],
+    #[serde(default = "def_stroke_w")] width: f32,
+    #[serde(default)] points: Vec<[f32; 2]>,
+}
+fn def_stroke_w() -> f32 { 3.0 }
+
+#[derive(Serialize, Deserialize, Clone)]
 struct Note {
     id: String,
     #[serde(default)] title: String,
@@ -25,6 +33,7 @@ struct Note {
     #[serde(default)] trashed_at: i64,
     #[serde(default)] created_at: i64,
     #[serde(default)] updated_at: i64,
+    #[serde(default)] strokes: Vec<InkStroke>,
 }
 fn def_kind() -> String { "text".into() }
 fn def_tint() -> String { "white".into() }
@@ -55,7 +64,7 @@ const COLORS: &[(&str, &str, Color32)] = &[
     ("orange", "Orange", Color32::from_rgb(253, 217, 181)),
 ];
 #[derive(Clone, Copy, PartialEq)]
-enum View { List, Editor, Trash, Account, Agent, Search, More }
+enum View { List, Editor, Trash, Archive, Account, Agent, Search, More }
 #[derive(Clone, Copy, PartialEq)]
 enum Sheet { None, Create }
 #[derive(Clone)]
@@ -80,6 +89,13 @@ struct FolioApp {
     search_hits: Vec<SearchHit>,
     pending: Option<Receiver<NetMsg>>,
     busy: String,
+    sort_by: u8,
+    grid: bool,
+    brush: [u8; 3],
+    brush_w: f32,
+    drawing_undo: Vec<Vec<InkStroke>>,
+    checklist_new: String,
+    current_stroke: Option<InkStroke>,
 }
 
 impl FolioApp {
@@ -91,12 +107,13 @@ impl FolioApp {
             title: String::new(), body: String::new(), query: String::new(), status: "Saved".into(),
             agent_input: String::new(), agent_log: Vec::new(), agent_note_ctx: true,
             search_query: String::new(), search_hits: Vec::new(), pending: None, busy: String::new(),
+            sort_by: 0, grid: true, brush: [32, 33, 36], brush_w: 3.0, drawing_undo: Vec::new(), checklist_new: String::new(), current_stroke: None,
         };
         if app.notes.is_empty() {
             let now = now_ms();
             app.notes.push(Note { id: new_id(now), title: "Welcome to Folio".into(),
                 body: "Local notes on your device. No sign-in needed.\n\n- Tap Take a note to write\n- Switch Text, List or Code in the editor\n- Use AI Agent to ask questions\n- Use Web Search and save results as notes".into(),
-                tint: "yellow".into(), kind: "text".into(), pinned: true, archived: false, trashed_at: 0, created_at: now, updated_at: now });
+                tint: "yellow".into(), kind: "text".into(), pinned: true, archived: false, trashed_at: 0, created_at: now, updated_at: now, strokes: Vec::new() });
             app.save();
         }
         app.style(&cc.egui_ctx);
@@ -159,7 +176,7 @@ impl FolioApp {
     fn new_note(&mut self, title: &str, body: &str, tint: &str, kind: &str) {
         let now = now_ms();
         let note = Note { id: new_id(now), title: title.into(), body: body.into(), tint: tint.into(), kind: kind.into(),
-            pinned: false, archived: false, trashed_at: 0, created_at: now, updated_at: now };
+            pinned: false, archived: false, trashed_at: 0, created_at: now, updated_at: now, strokes: Vec::new() };
         let id = note.id.clone(); self.notes.push(note); self.save(); self.open(id);
     }
     fn tint_color(&self, name: &str) -> Color32 {
@@ -168,9 +185,14 @@ impl FolioApp {
     fn visible(&self) -> Vec<Note> {
         let q = self.query.trim().to_lowercase();
         let mut v: Vec<Note> = self.notes.iter().filter(|n| !n.archived && n.trashed_at == 0
-            && (q.is_empty() || n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q))
-            && (self.query.trim().is_empty() || n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q))).cloned().collect();
-        v.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated_at.cmp(&a.updated_at)));
+            && (q.is_empty() || n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q))).cloned().collect();
+        v.sort_by(|a, b| {
+            b.pinned.cmp(&a.pinned).then_with(|| match self.sort_by {
+                1 => b.created_at.cmp(&a.created_at),
+                2 => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+                _ => b.updated_at.cmp(&a.updated_at),
+            })
+        });
         v
     }
     fn start_net<F: FnOnce() -> NetMsg + Send + 'static>(&mut self, label: &str, f: F) {
@@ -199,8 +221,10 @@ impl FolioApp {
         }
     }
     fn send_agent(&mut self) {
-        let prompt = self.agent_input.trim().to_string();
-        if prompt.is_empty() || self.pending.is_some() { return; }
+        self.send_agent_text(self.agent_input.trim().to_string());
+    }
+    fn send_agent_text(&mut self, prompt: String) {
+        if prompt.trim().is_empty() || self.pending.is_some() { return; }
         let settings = self.settings.clone();
         if settings.api_key.trim().is_empty() {
             self.agent_log.push((false, "Add an API key in Account / AI settings first.".into()));
@@ -216,8 +240,9 @@ impl FolioApp {
         }
         self.agent_log.push((true, prompt.clone()));
         self.agent_input.clear();
+        let history = self.agent_log.clone();
         self.start_net("Thinking…", move || {
-            match agent_request(&settings, &system, &prompt) {
+            match agent_request(&settings, &system, &history) {
                 Ok(t) => NetMsg::Agent(t),
                 Err(e) => NetMsg::Error(e),
             }
@@ -249,12 +274,16 @@ impl FolioApp {
     }
 }
 
-fn agent_request(s: &Settings, system: &str, prompt: &str) -> Result<String, String> {
+fn agent_request(s: &Settings, system: &str, history: &[(bool, String)]) -> Result<String, String> {
     let base = s.base_url.trim_end_matches('/');
     let url = if base.ends_with("/chat/completions") { base.to_string() } else { format!("{}/chat/completions", base) };
+    let mut messages = vec![serde_json::json!({"role": "system", "content": system})];
+    for (is_user, text) in history {
+        messages.push(serde_json::json!({"role": if *is_user { "user" } else { "assistant" }, "content": text}));
+    }
     let body = serde_json::json!({
         "model": s.model,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        "messages": messages,
         "temperature": 0.4, "max_tokens": 900
     });
     let resp = ureq::post(&url).set("Authorization", &format!("Bearer {}", s.api_key.trim()))
@@ -351,6 +380,7 @@ impl eframe::App for FolioApp {
                 View::List => self.list_ui(ui),
                 View::Editor => self.editor_ui(ui),
                 View::Trash => self.trash_ui(ui),
+                View::Archive => self.archive_ui(ui),
                 View::Account => self.account_ui(ui),
                 View::Agent => self.agent_ui(ui),
                 View::Search => self.search_ui(ui),
@@ -396,34 +426,48 @@ impl FolioApp {
             });
         } else {
             egui::ScrollArea::vertical().id_salt("notes").auto_shrink([false; 2]).show(ui, |ui| {
-                let card_w = (ui.available_width() - pad * 2.0 - 10.0) / 2.0;
-                let mut iter = notes.chunks(2);
-                while let Some(row) = iter.next() {
-                    ui.horizontal(|ui| {
-                        ui.add_space(pad);
-                        for n in row {
-                            let title = if n.title.trim().is_empty() { "Untitled".to_string() } else { n.title.clone() };
-                            let preview: String = n.body.split_whitespace().take(16).collect::<Vec<_>>().join(" ");
-                            let resp = egui::Frame::NONE.fill(self.tint_color(&n.tint))
-                                .stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14))
-                                .inner_margin(Margin::same(13)).show(ui, |ui| {
-                                    ui.set_width(card_w - 28.0);
-                                    ui.set_min_height(72.0);
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(&title).size(15.5).strong().color(TEXT));
-                                        if n.pinned { ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.label(RichText::new("📌").size(12.0)); }); }
-                                    });
-                                    if !preview.is_empty() { ui.add_space(4.0); ui.label(RichText::new(preview).size(13.0).color(MUTED)); }
-                                    ui.add_space(5.0);
-                                    ui.label(RichText::new(n.kind.to_uppercase()).size(9.5).color(Color32::from_rgb(128, 134, 139)));
-                                }).response;
-                            if ui.interact(resp.rect, ui.id().with(&n.id), egui::Sense::click()).clicked() { self.open(n.id.clone()); }
-                        }
-                    });
-                    ui.add_space(10.0);
-                }
-                ui.add_space(74.0);
-            });
+            let cols: usize = if self.grid { 2 } else { 1 };
+            let gap = 10.0;
+            let card_w = (ui.available_width() - pad * 2.0 - gap * (cols as f32 - 1.0)) / cols as f32;
+            let mut iter = notes.chunks(cols);
+            while let Some(row) = iter.next() {
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    for n in row {
+                        let title = if n.title.trim().is_empty() { "Untitled".to_string() } else { n.title.clone() };
+                        let preview: String = n.body.split_whitespace().take(if cols == 2 { 18 } else { 28 }).collect::<Vec<_>>().join(" ");
+                        let resp = egui::Frame::NONE.fill(self.tint_color(&n.tint))
+                            .stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14))
+                            .inner_margin(Margin::same(13)).show(ui, |ui| {
+                                ui.set_width(card_w - 28.0);
+                                ui.set_min_height(64.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&title).size(15.5).strong().color(TEXT));
+                                    if n.pinned { ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.label(RichText::new("📌").size(12.0)); }); }
+                                });
+                                if n.kind == "drawing" {
+                                    ui.add_space(4.0);
+                                    let (rect, _) = ui.allocate_exact_size(Vec2::new(card_w - 30.0, 72.0), egui::Sense::hover());
+                                    ui.painter().rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(255, 255, 255));
+                                    ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, BORDER), egui::StrokeKind::Inside);
+                                    paint_strokes(ui.painter(), rect.shrink(2.0), &n.strokes, 1.0);
+                                } else if !preview.is_empty() {
+                                    ui.add_space(4.0);
+                                    ui.label(RichText::new(preview).size(13.0).color(MUTED));
+                                }
+                                ui.add_space(5.0);
+                                ui.horizontal(|ui| {
+                                    let kind = if n.kind == "checklist" { format!("LIST · {}/{}", checklist_done(&n.body), checklist_total(&n.body)) } else if n.kind == "drawing" { format!("DRAWING · {} strokes", n.strokes.len()) } else { n.kind.to_uppercase() };
+                                    ui.label(RichText::new(kind).size(9.5).color(Color32::from_rgb(128, 134, 139)));
+                                });
+                            }).response;
+                        if ui.interact(resp.rect, ui.id().with(&n.id), egui::Sense::click()).clicked() { self.open(n.id.clone()); }
+                    }
+                });
+                ui.add_space(gap);
+            }
+            ui.add_space(74.0);
+        });
         }
         // Bottom Take a note bar
         egui::Area::new(egui::Id::new("compose_bar")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0]).show(ui.ctx(), |ui| {
@@ -457,11 +501,28 @@ impl FolioApp {
             if ui.add(egui::Button::new(RichText::new("←").size(22.0)).frame(false)).clicked() { self.sync(); self.view = View::List; return; }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(pad - 4.0);
-                if ui.add(egui::Button::new(RichText::new("🗑").size(17.0)).frame(false)).clicked() {
+                if ui.add(egui::Button::new(RichText::new("🗑").size(17.0)).frame(false)).on_hover_text("Move to Recycle Bin").clicked() {
                     if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.trashed_at = now_ms(); }
                     self.active = None; self.view = View::List; self.save(); return;
                 }
-                if ui.add(egui::Button::new(RichText::new(if pinned { "📌" } else { "📍" }).size(17.0)).frame(false)).clicked() {
+                if ui.add(egui::Button::new(RichText::new("▣").size(17.0)).frame(false)).on_hover_text("Archive").clicked() {
+                    if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.archived = true; n.updated_at = now_ms(); }
+                    self.save(); self.active = None; self.view = View::List; return;
+                }
+                if ui.add(egui::Button::new(RichText::new("⧉").size(17.0)).frame(false)).on_hover_text("Duplicate").clicked() {
+                    self.sync();
+                    if let Some(src) = self.notes.iter().find(|n| n.id == id).cloned() {
+                        let now = now_ms();
+                        let mut copy = src.clone();
+                        copy.id = new_id(now + 7);
+                        copy.title = format!("{} copy", if src.title.trim().is_empty() { "Untitled" } else { src.title.trim() });
+                        copy.pinned = false; copy.archived = false; copy.trashed_at = 0; copy.created_at = now; copy.updated_at = now;
+                        let cid = copy.id.clone(); self.notes.push(copy); self.save(); self.open(cid);
+                        return;
+                    }
+                }
+                let pin_icon = if pinned { "📌" } else { "📍" };
+                if ui.add(egui::Button::new(RichText::new(pin_icon).size(17.0)).frame(false)).on_hover_text("Pin").clicked() {
                     if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.pinned = !n.pinned; }
                     self.save();
                 }
@@ -488,18 +549,106 @@ impl FolioApp {
             ui.set_width(ui.available_width());
             if ui.add(TextEdit::singleline(&mut self.title).hint_text("Title").frame(false).font(FontId::proportional(27.0)).desired_width(f32::INFINITY)).changed() { self.sync(); }
             ui.add_space(6.0);
-            let font = if kind == "code" { FontId::monospace(15.0) } else { FontId::proportional(17.5) };
-            egui::ScrollArea::vertical().id_salt("body").max_height(ui.available_height() - 64.0).show(ui, |ui| {
-                if ui.add(TextEdit::multiline(&mut self.body).hint_text("Note").frame(false).font(font).desired_width(f32::INFINITY).desired_rows(14)).changed() { self.sync(); }
-            });
+            if kind == "drawing" {
+                let strokes_snapshot = self.notes.iter().find(|n| n.id == id).map(|n| n.strokes.clone()).unwrap_or_default();
+                let max_h = (ui.available_height() - 150.0).clamp(200.0, 420.0);
+                let available = ui.available_size();
+                let (response, painter) = ui.allocate_painter(Vec2::new(available.x, max_h), egui::Sense::click_and_drag());
+                let rect = response.rect;
+                painter.rect_filled(rect, CornerRadius::same(12), Color32::WHITE);
+                painter.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0_f32, BORDER), egui::StrokeKind::Inside);
+                paint_strokes(&painter, rect.shrink(3.0), &strokes_snapshot, 1.0);
+                if response.drag_started() {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        let n = norm(pos, rect);
+                        self.current_stroke = Some(InkStroke { color: self.brush, width: self.brush_w, points: vec![n] });
+                    }
+                }
+                if response.dragged() {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        let n = norm(pos, rect);
+                        if let Some(s) = &mut self.current_stroke {
+                            let last = *s.points.last().unwrap_or(&n);
+                            if (last[0] - n[0]).abs() + (last[1] - n[1]).abs() > 0.001 { s.points.push(n); }
+                        }
+                    }
+                }
+                if let Some(s) = &self.current_stroke { paint_strokes(&painter, rect.shrink(3.0), std::slice::from_ref(s), 1.0); }
+                if response.drag_stopped() {
+                    if let Some(stroke) = self.current_stroke.take() {
+                        if stroke.points.len() >= 2 {
+                            if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) {
+                                n.strokes.push(stroke); n.updated_at = now_ms();
+                            }
+                            self.save();
+                        }
+                    }
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let swatches = [(32u8,33u8,36u8), (26,115,232), (217,48,37), (24,128,56), (249,171,0), (132,48,206)];
+                    for (r, g, b) in swatches {
+                        let selected = self.brush == [r, g, b];
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 24.0), egui::Sense::click());
+                        ui.painter().circle_filled(rect.center(), 9.0, Color32::from_rgb(r, g, b));
+                        if selected { ui.painter().circle_stroke(rect.center(), 11.5, Stroke::new(2.0_f32, BLUE)); }
+                        if resp.clicked() { self.brush = [r, g, b]; }
+                    }
+                    ui.separator();
+                    for (w, label) in [(2.0, "Thin"), (4.0, "Med"), (7.0, "Bold")] {
+                        if ui.selectable_label((self.brush_w - w).abs() < 0.1, label).clicked() { self.brush_w = w; }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Clear").clicked() {
+                            if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.strokes.clear(); n.updated_at = now_ms(); }
+                            self.save();
+                        }
+                        if ui.button("Undo stroke").clicked() {
+                            if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.strokes.pop(); n.updated_at = now_ms(); }
+                            self.save();
+                        }
+                    });
+                });
+            } else if kind == "checklist" {
+                let mut items = parse_checklist_items(&self.body);
+                let mut changed = false;
+                let mut remove_idx: Option<usize> = None;
+                for (i, (done, text)) in items.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new(RichText::new(if *done { "☑" } else { "☐" }).size(18.0).color(if *done { BLUE } else { MUTED })).frame(false)).clicked() {
+                            *done = !*done; changed = true;
+                        }
+                        let resp = ui.add(TextEdit::singleline(text).frame(false).desired_width(ui.available_width() - 48.0).font(FontId::proportional(17.0)));
+                        if resp.changed() { changed = true; }
+                        if ui.add(egui::Button::new(RichText::new("×").size(16.0).color(MUTED)).frame(false)).clicked() { remove_idx = Some(i); }
+                    });
+                    ui.add_space(2.0);
+                }
+                if let Some(i) = remove_idx { if i < items.len() { items.remove(i); changed = true; } }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let resp = ui.add(TextEdit::singleline(&mut self.checklist_new).hint_text("Add item…").frame(false).desired_width(ui.available_width() - 74.0).font(FontId::proportional(16.0)));
+                    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.add(egui::Button::new(RichText::new("+ Add").color(Color32::WHITE)).fill(BLUE)).clicked() || enter {
+                        let t = self.checklist_new.trim().to_string();
+                        if !t.is_empty() { items.push((false, t)); self.checklist_new.clear(); changed = true; }
+                    }
+                });
+                if changed { self.body = serialize_checklist_items(&items); self.sync(); }
+            } else {
+                let font = if kind == "code" { FontId::monospace(15.0) } else { FontId::proportional(17.5) };
+                egui::ScrollArea::vertical().id_salt("body").max_height((ui.available_height() - 64.0).max(180.0)).show(ui, |ui| {
+                    if ui.add(TextEdit::multiline(&mut self.body).hint_text("Note").frame(false).font(font).desired_width(f32::INFINITY).desired_rows(14)).changed() { self.sync(); }
+                });
+            }
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add_space(pad);
-            let kinds = [("text", "T  Text"), ("checklist", "☑  List"), ("code", "</>  Code")];
+            let kinds = [("text", "T  Text"), ("checklist", "☑  List"), ("code", "</>  Code"), ("drawing", "✎  Draw")];
             for (k, label) in kinds {
                 let active = kind == k;
-                if ui.add(egui::Button::new(RichText::new(label).size(13.0).strong().color(if active { BLUE } else { MUTED }))
+                if ui.add(egui::Button::new(RichText::new(label).size(12.5).strong().color(if active { BLUE } else { MUTED }))
                     .fill(if active { Color32::from_rgb(232, 240, 248) } else { Color32::TRANSPARENT }).frame(active)).clicked() {
                     if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) { n.kind = k.into(); n.updated_at = now_ms(); }
                     self.save();
@@ -511,10 +660,17 @@ impl FolioApp {
                 if ui.add(egui::Button::new(RichText::new("✦").size(18.0).color(BLUE)).frame(false)).on_hover_text("AI Agent").clicked() { self.view = View::Agent; }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add_space(pad + 2.0);
-            ui.label(RichText::new(format!("{} words · {} chars · Saved locally", self.body.split_whitespace().count(), self.body.chars().count())).size(11.5).color(MUTED));
+            let info = if kind == "drawing" {
+                format!("{} strokes · Saved locally", self.notes.iter().find(|n| n.id == id).map(|n| n.strokes.len()).unwrap_or(0))
+            } else if kind == "checklist" {
+                format!("{}/{} done · {:.0}%", checklist_done(&self.body), checklist_total(&self.body).max(1), 100.0 * checklist_done(&self.body) as f32 / checklist_total(&self.body).max(1) as f32)
+            } else {
+                format!("{} words · {} chars · Saved locally", self.body.split_whitespace().count(), self.body.chars().count())
+            };
+            ui.label(RichText::new(info).size(11.5).color(MUTED));
         });
     }
     fn trash_ui(&mut self, ui: &mut egui::Ui) {
@@ -605,6 +761,22 @@ impl FolioApp {
         }
         if self.active.is_some() {
             ui.checkbox(&mut self.agent_note_ctx, "Include current note as context");
+            ui.horizontal_wrapped(|ui| {
+                for chip in ["Summarize note", "Improve writing", "Find action items", "Explain code"] {
+                    if ui.add(egui::Button::new(RichText::new(chip).size(12.5).color(BLUE)).corner_radius(CornerRadius::same(14))).clicked() {
+                        self.send_agent_text(chip.to_string());
+                    }
+                }
+            });
+        }
+        if let Some((false, last)) = self.agent_log.last().cloned() {
+            if !self.busy.is_empty() || last.starts_with("Error:") || last.starts_with("Add an API key") { }
+            else {
+                if ui.button("Save last reply as note").clicked() {
+                    let title = last.lines().next().unwrap_or("Agent reply").chars().take(40).collect::<String>();
+                    self.new_note(&title, &last, "blue", "text");
+                }
+            }
         }
         egui::ScrollArea::vertical().id_salt("chat").max_height(ui.available_height() - 96.0).show(ui, |ui| {
             for (user, text) in &self.agent_log {
@@ -662,6 +834,7 @@ impl FolioApp {
             let items = [("AI Agent", "Chat with your notes using your API key", View::Agent),
                 ("Web Search", "Search the web and save results as notes", View::Search),
                 ("Local account", "Profile and AI settings — no login", View::Account),
+                ("Archive", "Finished notes hidden from the main feed", View::Archive),
                 ("Recycle Bin", "Restore deleted notes (auto-purge after 30 days)", View::Trash)];
             for (title, desc, view) in items {
                 let resp = egui::Frame::NONE.fill(CARD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(16)).show(ui, |ui| {
@@ -672,8 +845,40 @@ impl FolioApp {
                 if ui.interact(resp.rect, ui.id().with(title), egui::Sense::click()).clicked() { self.view = view; }
                 ui.add_space(10.0);
             }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button(format!("Layout: {}", if self.grid { "Grid" } else { "List" })).clicked() { self.grid = !self.grid; }
+                let label = match self.sort_by { 1 => "Sort: Created", 2 => "Sort: Title", _ => "Sort: Edited" };
+                if ui.button(label).clicked() { self.sort_by = (self.sort_by + 1) % 3; }
+            });
         });
     }
+
+    fn archive_ui(&mut self, ui: &mut egui::Ui) {
+        self.top_bar(ui, "Archive", true);
+        let archived: Vec<Note> = self.notes.iter().filter(|n| n.archived && n.trashed_at == 0).cloned().collect();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if archived.is_empty() { ui.add_space(40.0); ui.vertical_centered(|ui| { ui.label("Nothing archived"); }); }
+            for n in archived {
+                egui::Frame::NONE.fill(CARD).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(14)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(if n.title.trim().is_empty() { "Untitled" } else { &n.title }).size(16.0).strong());
+                    ui.horizontal(|ui| {
+                        if ui.button("Unarchive").clicked() {
+                            if let Some(x) = self.notes.iter_mut().find(|x| x.id == n.id) { x.archived = false; }
+                            self.save();
+                        }
+                        if ui.button("Move to Trash").clicked() {
+                            if let Some(x) = self.notes.iter_mut().find(|x| x.id == n.id) { x.archived = false; x.trashed_at = now_ms(); }
+                            self.save();
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+            }
+        });
+    }
+
     fn sheet_ui(&mut self, ctx: &egui::Context) {
         if self.sheet == Sheet::None { return; }
         let mut close = false;
@@ -716,6 +921,45 @@ impl FolioApp {
         if close { self.sheet = Sheet::None; }
     }
 }
+
+
+fn paint_strokes(painter: &egui::Painter, rect: egui::Rect, strokes: &[InkStroke], alpha: f32) {
+    for s in strokes {
+        if s.points.len() < 2 { continue; }
+        let a = (alpha.clamp(0.0, 1.0) * 255.0) as u8;
+        let color = Color32::from_rgba_unmultiplied(s.color[0], s.color[1], s.color[2], a);
+        let width = (s.width * rect.height() / 220.0).clamp(1.2, 7.0);
+        for w in s.points.windows(2) {
+            let p1 = rect.min + egui::vec2(w[0][0] * rect.width(), w[0][1] * rect.height());
+            let p2 = rect.min + egui::vec2(w[1][0] * rect.width(), w[1][1] * rect.height());
+            painter.line_segment([p1, p2], Stroke::new(width, color));
+        }
+    }
+}
+fn norm(pos: egui::Pos2, rect: egui::Rect) -> [f32; 2] {
+    [((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0),
+     ((pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0)]
+}
+fn parse_checklist_items(body: &str) -> Vec<(bool, String)> {
+    let mut out = Vec::new();
+    for raw in body.lines() {
+        let t = raw.trim();
+        if t.is_empty() { continue; }
+        if t.starts_with("- [x]") || t.starts_with("- [X]") || t.starts_with("* [x]") || t.starts_with("* [X]") {
+            out.push((true, t[5..].trim().to_string()));
+        } else if t.starts_with("- [ ]") || t.starts_with("* [ ]") {
+            out.push((false, t[5..].trim().to_string()));
+        } else {
+            out.push((false, t.trim_start_matches("- ").trim_start_matches("* ").to_string()));
+        }
+    }
+    out
+}
+fn serialize_checklist_items(items: &[(bool, String)]) -> String {
+    items.iter().map(|(d, t)| format!("- [{}] {}", if *d { "x" } else { " " }, t)).collect::<Vec<_>>().join("\n")
+}
+fn checklist_done(body: &str) -> usize { parse_checklist_items(body).iter().filter(|(d, _)| *d).count() }
+fn checklist_total(body: &str) -> usize { parse_checklist_items(body).len() }
 
 fn load_notes(path: &Path) -> Vec<Note> {
     fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<StoreFile>(&t).ok()).map(|f| f.notes).unwrap_or_default()

@@ -1,4 +1,4 @@
-# Folio Rust 0.2 — Local Notes + AI Agent + Web Search
+# Folio Rust 0.3 — Local Notes + AI Agent + Web Search
 
 Pure-Rust Android GUI rebuild of Folio using `eframe`/`egui` + `glow` (OpenGL ES) on Android `NativeActivity`. No Java, Kotlin, AndroidX or XML layouts. **No sign-in / no cloud account — everything is a local account on device.**
 
@@ -10,6 +10,14 @@ Designed after the reference Keep-style screenshots:
 - Bottom **Take a note…** bar with quick actions
 - Editor with Title / Note fields, color dots, pin, trash, Text / List / Code modes, character + word footer
 - Bottom-sheet quick create menu (Text, List, Code, AI Agent, Web Search, Daily log, Bug report, Meeting notes)
+
+## New in 0.3.0
+- **Interactive checklists** — tap checkboxes, edit items, delete items, add items with progress footer (`2/5 done`)
+- **Freehand Drawing notes** — draw with finger/stylus on a white canvas, 6 ink colors, 3 stroke widths, undo stroke, clear, rendered in note card previews
+- **Archive screen** — archive/unarchive/move to trash; Duplicate note button in editor
+- **Multi-turn AI Agent** — remembers conversation, quick prompt chips (Summarize note, Improve writing, Find action items, Explain code), save last reply as a note
+- **List / Grid layout toggle** and **Sort by Edited / Created / Title** in More
+- Checklist progress & drawing stroke counts on cards
 
 ## Local features
 - Notes CRUD + autosave to app-private `folio_notes.json`
@@ -32,5 +40,5 @@ Designed after the reference Keep-style screenshots:
 ```sh
 ./bin/build    # needs Rust + aarch64-linux-android + Android NDK 26.3.11579264 + build-tools 34
 ```
-Output: `dist/folio-rust-0.2.0.apk` (~2.3 MB, arm64-v8a, `dev.folio.notes.rs`, minSdk 24).
+Output: `dist/folio-rust-0.3.0.apk` (~2.3 MB, arm64-v8a, `dev.folio.notes.rs`, minSdk 24).
 It bundles the Rust/egui/glow runtime, default fonts, and rustls TLS (~2.3 MB compressed) — still tiny compared to typical Play Store apps.
